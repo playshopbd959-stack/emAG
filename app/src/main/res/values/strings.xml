@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">PulseDeck</string>
+    <string name="accessibility_service_label">PulseDeck Touch Mapping Engine</string>
+    <string name="accessibility_service_description">Dispatches touch taps, holds, and joystick gestures at your configured screen coordinates when Touch Mapping Mode is active in a floating controller profile.</string>
+    <string name="gamepad_ime_label">PulseDeck Gamepad Input</string>
+    <string name="overlay_notification_channel">Virtual Controller Overlay</string>
+    <string name="overlay_notification_title">PulseDeck Controller Active</string>
+    <string name="overlay_notification_text">Floating virtual controller is ready above your game.</string>
+</resources>

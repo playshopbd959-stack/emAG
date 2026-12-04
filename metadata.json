@@ -1,0 +1,6 @@
+{
+  "name": "PulseDeck",
+  "description": "Android Gaming Hub and Universal Virtual Controller with Native Gamepad Mode, Custom Touch Mapping, Per-Game Profiles, and Floating Overlay.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
