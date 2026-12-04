@@ -61,7 +61,10 @@ class GameScanner(private val context: Context) {
         "minecraft", "roblox", "freefire", "pubg", "ppsspp", "retroarch",
         "dolphinemu", "duckstation", "aethersx2", "citra", "gameloft",
         "supercell", "genshin", "callofduty", "asphalt", "deadcells",
-        "stardew", "terraria", "emulator"
+        "stardew", "terraria", "emulator", "yuzu", "melonds", "drastic",
+        "snes9x", "epsxe", "mupen64", "scummvm", "pojav", "brawlstars",
+        "wildrift", "mobile.legends", "standoff", "fortnite", "horizonchase",
+        "gtasa", "gtavc"
     )
 
     fun scanInstalledGames(): List<GameEntry> {

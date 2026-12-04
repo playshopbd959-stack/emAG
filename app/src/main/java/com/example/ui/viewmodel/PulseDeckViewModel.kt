@@ -345,11 +345,24 @@ class PulseDeckViewModel(application: Application) : AndroidViewModel(applicatio
         _editorState.update { it.copy(selectedButtonId = newButtons.firstOrNull()?.id) }
     }
 
-    fun moveButton(buttonId: String, newXPercent: Float, newYPercent: Float) {
-        // Direct smooth update during drag without flooding undo stack per pixel
+    fun commitDragUndoSnapshot() {
         _editorState.update { state ->
-            val updated = state.profile.buttons.map {
-                if (it.id == buttonId) it.copy(xPercent = newXPercent, yPercent = newYPercent) else it
+            state.copy(
+                undoStack = (state.undoStack + state.profile).takeLast(25),
+                redoStack = emptyList()
+            )
+        }
+    }
+
+    fun moveButtonByDelta(buttonId: String, dxPercent: Float, dyPercent: Float) {
+        _editorState.update { state ->
+            val updated = state.profile.buttons.map { btn ->
+                if (btn.id == buttonId) {
+                    btn.copy(
+                        xPercent = (btn.xPercent + dxPercent).coerceIn(0.05f, 0.95f),
+                        yPercent = (btn.yPercent + dyPercent).coerceIn(0.07f, 0.93f)
+                    )
+                } else btn
             }
             state.copy(
                 profile = state.profile.copy(buttons = updated),
@@ -358,10 +371,15 @@ class PulseDeckViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun moveTouchTarget(buttonId: String, newTX: Float, newTY: Float) {
+    fun moveTouchTargetByDelta(buttonId: String, dxPercent: Float, dyPercent: Float) {
         _editorState.update { state ->
-            val updated = state.profile.buttons.map {
-                if (it.id == buttonId) it.copy(touchTargetXPercent = newTX, touchTargetYPercent = newTY) else it
+            val updated = state.profile.buttons.map { btn ->
+                if (btn.id == buttonId) {
+                    btn.copy(
+                        touchTargetXPercent = (btn.touchTargetXPercent + dxPercent).coerceIn(0.03f, 0.97f),
+                        touchTargetYPercent = (btn.touchTargetYPercent + dyPercent).coerceIn(0.05f, 0.95f)
+                    )
+                } else btn
             }
             state.copy(
                 profile = state.profile.copy(buttons = updated),
@@ -495,24 +513,42 @@ class PulseDeckViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             ControlMode.TOUCH_MAPPING -> {
-                if (isDown) {
-                    PulseDeckInputBridge.dispatchTouchTap(
-                        context = getApplication(),
-                        normX = btn.touchTargetXPercent,
-                        normY = btn.touchTargetYPercent,
-                        durationMs = 60L,
-                        label = btn.label
-                    )
+                when (btn.touchBehavior) {
+                    com.example.model.TouchActionBehavior.HOLD -> {
+                        if (isDown) {
+                            PulseDeckInputBridge.dispatchTouchHoldDown(
+                                context = getApplication(),
+                                pointerKey = "test_btn_${btn.id}",
+                                normX = btn.touchTargetXPercent,
+                                normY = btn.touchTargetYPercent,
+                                label = btn.label
+                            )
+                        } else {
+                            PulseDeckInputBridge.dispatchTouchHoldUp("test_btn_${btn.id}")
+                        }
+                    }
+                    else -> {
+                        if (isDown) {
+                            PulseDeckInputBridge.dispatchTouchTap(
+                                context = getApplication(),
+                                normX = btn.touchTargetXPercent,
+                                normY = btn.touchTargetYPercent,
+                                durationMs = 55L,
+                                label = btn.label
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 
-    fun handleTestCanvasJoystick(btn: ControllerButtonConfig, dx: Float, dy: Float) {
-        if (kotlin.math.abs(dx) < btn.joystickDeadzone && kotlin.math.abs(dy) < btn.joystickDeadzone) return
+    fun handleTestCanvasJoystick(btn: ControllerButtonConfig, dx: Float, dy: Float, isReleased: Boolean) {
+        if (!isReleased && kotlin.math.abs(dx) < btn.joystickDeadzone && kotlin.math.abs(dy) < btn.joystickDeadzone) return
         val mode = _editorState.value.profile.controlMode
         when (mode) {
             ControlMode.NATIVE_CONTROLLER -> {
+                if (isReleased) return
                 val keyCode = if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
                     if (dx > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
                 } else {
@@ -521,13 +557,15 @@ class PulseDeckViewModel(application: Application) : AndroidViewModel(applicatio
                 PulseDeckInputBridge.dispatchNativeTap(keyCode, btn.label)
             }
             ControlMode.TOUCH_MAPPING -> {
-                PulseDeckInputBridge.dispatchTouchJoystickSwipe(
+                PulseDeckInputBridge.dispatchTouchJoystick(
                     context = getApplication(),
+                    pointerKey = "test_stick_${btn.id}",
                     centerNormX = btn.touchTargetXPercent,
                     centerNormY = btn.touchTargetYPercent,
                     dx = dx,
                     dy = dy,
                     sensitivity = btn.joystickSensitivity,
+                    isReleased = isReleased,
                     label = btn.label
                 )
             }

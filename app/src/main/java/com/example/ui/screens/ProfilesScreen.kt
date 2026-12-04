@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -52,8 +53,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -92,10 +95,12 @@ fun ProfilesScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var pendingExportJson by remember { mutableStateOf<String?>(null) }
 
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showPasteJsonDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<ControllerProfile?>(null) }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -166,25 +171,43 @@ fun ProfilesScreen(
             OutlinedButton(
                 onClick = {
                     scope.launch {
-                        pendingExportJson = buildFullBackupJson()
-                        exportLauncher.launch("pulsedeck_backup.json")
+                        val json = buildFullBackupJson()
+                        pendingExportJson = json
+                        val launched = runCatching { exportLauncher.launch("pulsedeck_backup.json") }.isSuccess
+                        if (!launched) {
+                            clipboard.setText(AnnotatedString(json))
+                        }
                     }
                 },
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.weight(1f).testTag("backup_all_btn")
             ) {
                 Icon(Icons.Rounded.Backup, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Backup All")
+                Spacer(Modifier.width(4.dp))
+                Text("Backup", maxLines = 1)
             }
             OutlinedButton(
-                onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+                onClick = {
+                    val launched = runCatching {
+                        importLauncher.launch(arrayOf("application/json", "*/*"))
+                    }.isSuccess
+                    if (!launched) {
+                        showPasteJsonDialog = true
+                    }
+                },
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.weight(1f).testTag("import_profile_btn")
             ) {
                 Icon(Icons.Rounded.FileDownload, contentDescription = null, tint = HyperPurple, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Import / Restore")
+                Spacer(Modifier.width(4.dp))
+                Text("Restore", maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = { showPasteJsonDialog = true },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("paste_json_btn")
+            ) {
+                Icon(Icons.Rounded.Code, contentDescription = "Paste JSON", tint = NeonCyan, modifier = Modifier.size(17.dp))
             }
         }
 
@@ -410,6 +433,55 @@ fun ProfilesScreen(
             },
             dismissButton = {
                 TextButton(onClick = { renameTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showPasteJsonDialog) {
+        var jsonInput by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showPasteJsonDialog = false },
+            containerColor = CarbonElevated,
+            title = { Text("Import or Copy Profile JSON", color = TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = jsonInput,
+                        onValueChange = { jsonInput = it },
+                        label = { Text("Paste PulseDeck JSON") },
+                        minLines = 4,
+                        maxLines = 8,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val backup = buildFullBackupJson()
+                                clipboard.setText(AnnotatedString(backup))
+                                jsonInput = backup
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Copy All Profiles Backup JSON")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (jsonInput.isNotBlank()) {
+                            onImportJson(jsonInput)
+                        }
+                        showPasteJsonDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonCyan, contentColor = ObsidianBlack)
+                ) {
+                    Text("Import", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPasteJsonDialog = false }) { Text("Cancel") }
             }
         )
     }

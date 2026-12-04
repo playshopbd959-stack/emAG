@@ -2,11 +2,13 @@ package com.example.platform
 
 import android.inputmethodservice.InputMethodService
 import android.os.SystemClock
+import android.text.InputType
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.LinearLayout
@@ -26,6 +28,13 @@ class PulseDeckGamepadImeService : InputMethodService() {
         super.onDestroy()
     }
 
+    override fun onEvaluateInputViewShown(): Boolean {
+        val info = currentInputEditorInfo
+        // Do not pop up a soft keyboard bar over full-screen games (TYPE_NULL),
+        // keeping the screen unobstructed while still forwarding KeyEvents.
+        return info != null && info.inputType != InputType.TYPE_NULL
+    }
+
     override fun onCreateInputView(): View {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -37,7 +46,7 @@ class PulseDeckGamepadImeService : InputMethodService() {
         }
 
         val status = TextView(this).apply {
-            text = "PulseDeck Gamepad IME Active"
+            text = "PulseDeck Gamepad Input Active"
             setTextColor(0xFF00F0FF.toInt())
             textSize = 13f
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)

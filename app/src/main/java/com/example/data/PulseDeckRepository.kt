@@ -269,7 +269,9 @@ class PulseDeckRepository(context: Context) {
         sanitized.size
     }
 
-    fun getAllLaunchableApps(): List<InstalledAppCandidate> = gameScanner.getAllLaunchableApps()
+    suspend fun getAllLaunchableApps(): List<InstalledAppCandidate> = withContext(Dispatchers.IO) {
+        gameScanner.getAllLaunchableApps()
+    }
 
     fun loadAppIcon(packageName: String): Bitmap? = gameScanner.loadAppIconBitmap(packageName)
 }

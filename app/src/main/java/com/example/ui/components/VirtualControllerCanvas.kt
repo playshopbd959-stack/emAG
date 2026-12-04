@@ -25,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,7 +50,6 @@ import androidx.compose.ui.unit.sp
 import com.example.model.ButtonColorToken
 import com.example.model.ButtonShape
 import com.example.model.ControlMode
-import com.example.model.ControlType
 import com.example.model.ControllerButtonConfig
 import com.example.model.ControllerProfile
 import com.example.model.TouchActionBehavior
@@ -67,6 +67,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -108,10 +109,11 @@ fun VirtualControllerCanvas(
     isEditMode: Boolean,
     selectedButtonId: String?,
     onSelectButton: (String) -> Unit,
-    onMoveButton: (buttonId: String, newXPercent: Float, newYPercent: Float) -> Unit,
-    onMoveTouchTarget: (buttonId: String, newTargetX: Float, newTargetY: Float) -> Unit,
+    onDragStart: () -> Unit,
+    onMoveButtonDelta: (buttonId: String, dxPercent: Float, dyPercent: Float) -> Unit,
+    onMoveTouchTargetDelta: (buttonId: String, dxPercent: Float, dyPercent: Float) -> Unit,
     onButtonPress: (ControllerButtonConfig, isDown: Boolean) -> Unit,
-    onJoystickMove: (ControllerButtonConfig, dx: Float, dy: Float) -> Unit,
+    onJoystickMove: (ControllerButtonConfig, dx: Float, dy: Float, isReleased: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     hapticEnabled: Boolean = true,
     simulatedTouchTarget: Pair<Float, Float>? = null,
@@ -120,11 +122,20 @@ fun VirtualControllerCanvas(
     val density = LocalDensity.current
     val view = LocalView.current
 
+    val currentOnSelect by rememberUpdatedState(onSelectButton)
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnMoveButtonDelta by rememberUpdatedState(onMoveButtonDelta)
+    val currentOnMoveTargetDelta by rememberUpdatedState(onMoveTouchTargetDelta)
+    val currentOnButtonPress by rememberUpdatedState(onButtonPress)
+    val currentOnJoystickMove by rememberUpdatedState(onJoystickMove)
+
     BoxWithConstraints(modifier = modifier) {
         val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val currentWidthPx by rememberUpdatedState(widthPx)
+        val currentHeightPx by rememberUpdatedState(heightPx)
 
-        // Optional Blueprint Grid & Touch Mapping Tether Lines
+        // Blueprint Grid, Touch Mapping Tether Lines, and Simulated Touch Target Pulse
         if (showEditorGrid || (isEditMode && profile.controlMode == ControlMode.TOUCH_MAPPING) || simulatedTouchTarget != null) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 if (showEditorGrid) {
@@ -158,7 +169,7 @@ fun VirtualControllerCanvas(
                         val color = btn.colorToken.toComposeColor()
                         val isSelected = btn.id == selectedButtonId
                         drawLine(
-                            color = color.copy(alpha = if (isSelected) 0.85f else 0.35f),
+                            color = color.copy(alpha = if (isSelected) 0.9f else 0.4f),
                             start = start,
                             end = end,
                             strokeWidth = if (isSelected) 3f else 1.5f,
@@ -185,7 +196,7 @@ fun VirtualControllerCanvas(
             }
         }
 
-        // Render Touch Mapping Target Crosshairs in Edit Mode
+        // Draggable Touch Mapping Target Crosshairs
         if (isEditMode && profile.controlMode == ControlMode.TOUCH_MAPPING) {
             profile.buttons.forEach { btn ->
                 val targetSizePx = with(density) { 28.dp.toPx() }
@@ -200,20 +211,25 @@ fun VirtualControllerCanvas(
                         .offset { IntOffset(txPx.roundToInt(), tyPx.roundToInt()) }
                         .size(28.dp)
                         .clip(CircleShape)
-                        .background(ObsidianBlack.copy(alpha = 0.85f))
+                        .background(ObsidianBlack.copy(alpha = 0.88f))
                         .border(
-                            width = if (isSelected) 2.dp else 1.dp,
+                            width = if (isSelected) 2.2.dp else 1.2.dp,
                             color = accent,
                             shape = CircleShape
                         )
-                        .pointerInput(btn.id, widthPx, heightPx) {
+                        .pointerInput(btn.id) {
                             detectDragGestures(
-                                onDragStart = { onSelectButton(btn.id) },
+                                onDragStart = {
+                                    currentOnSelect(btn.id)
+                                    currentOnDragStart()
+                                },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
-                                    val nx = ((btn.touchTargetXPercent * widthPx + dragAmount.x) / widthPx).coerceIn(0.03f, 0.97f)
-                                    val ny = ((btn.touchTargetYPercent * heightPx + dragAmount.y) / heightPx).coerceIn(0.05f, 0.95f)
-                                    onMoveTouchTarget(btn.id, nx, ny)
+                                    currentOnMoveTargetDelta(
+                                        btn.id,
+                                        dragAmount.x / currentWidthPx,
+                                        dragAmount.y / currentHeightPx
+                                    )
                                 }
                             )
                         }
@@ -229,7 +245,7 @@ fun VirtualControllerCanvas(
             }
         }
 
-        // Render Controller Buttons, D-Pads, and Analog Joysticks
+        // Controller Buttons, D-Pads, and Analog Joysticks
         profile.buttons.forEach { btn ->
             val scaledDp = (btn.sizeDp * profile.buttonSpacingScale).coerceIn(34f, 150f).dp
             val widthFactor = if (btn.shape == ButtonShape.PILL && !btn.type.isJoystick && !btn.type.isDPad) 1.45f else 1f
@@ -259,13 +275,14 @@ fun VirtualControllerCanvas(
                         AnalogJoystickPad(
                             config = btn,
                             isEditMode = isEditMode,
-                            onSelect = { onSelectButton(btn.id) },
-                            onDragPosition = { dx, dy ->
-                                val nx = ((btn.xPercent * widthPx + dx) / widthPx).coerceIn(0.06f, 0.94f)
-                                val ny = ((btn.yPercent * heightPx + dy) / heightPx).coerceIn(0.08f, 0.92f)
-                                onMoveButton(btn.id, nx, ny)
+                            onSelect = { currentOnSelect(btn.id) },
+                            onDragStartPosition = { currentOnDragStart() },
+                            onDragDelta = { dx, dy ->
+                                currentOnMoveButtonDelta(btn.id, dx / currentWidthPx, dy / currentHeightPx)
                             },
-                            onJoystickMove = { jx, jy -> onJoystickMove(btn, jx, jy) }
+                            onJoystickMove = { jx, jy, released ->
+                                currentOnJoystickMove(btn, jx, jy, released)
+                            }
                         )
                     }
                     btn.type.isDPad -> {
@@ -273,14 +290,13 @@ fun VirtualControllerCanvas(
                             config = btn,
                             isEditMode = isEditMode,
                             hapticEnabled = hapticEnabled,
-                            onSelect = { onSelectButton(btn.id) },
-                            onDragPosition = { dx, dy ->
-                                val nx = ((btn.xPercent * widthPx + dx) / widthPx).coerceIn(0.06f, 0.94f)
-                                val ny = ((btn.yPercent * heightPx + dy) / heightPx).coerceIn(0.08f, 0.92f)
-                                onMoveButton(btn.id, nx, ny)
+                            onSelect = { currentOnSelect(btn.id) },
+                            onDragStartPosition = { currentOnDragStart() },
+                            onDragDelta = { dx, dy ->
+                                currentOnMoveButtonDelta(btn.id, dx / currentWidthPx, dy / currentHeightPx)
                             },
                             onDirectionPress = { dirKeyCode, dirLabel, isDown ->
-                                onButtonPress(btn.copy(nativeKeyCode = dirKeyCode, label = dirLabel), isDown)
+                                currentOnButtonPress(btn.copy(nativeKeyCode = dirKeyCode, label = dirLabel), isDown)
                             }
                         )
                     }
@@ -289,17 +305,16 @@ fun VirtualControllerCanvas(
                             config = btn,
                             isEditMode = isEditMode,
                             hapticEnabled = hapticEnabled,
-                            onSelect = { onSelectButton(btn.id) },
-                            onDragPosition = { dx, dy ->
-                                val nx = ((btn.xPercent * widthPx + dx) / widthPx).coerceIn(0.05f, 0.95f)
-                                val ny = ((btn.yPercent * heightPx + dy) / heightPx).coerceIn(0.07f, 0.93f)
-                                onMoveButton(btn.id, nx, ny)
+                            onSelect = { currentOnSelect(btn.id) },
+                            onDragStartPosition = { currentOnDragStart() },
+                            onDragDelta = { dx, dy ->
+                                currentOnMoveButtonDelta(btn.id, dx / currentWidthPx, dy / currentHeightPx)
                             },
                             onPress = { isDown ->
                                 if (isDown && hapticEnabled) {
                                     view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                                 }
-                                onButtonPress(btn, isDown)
+                                currentOnButtonPress(btn, isDown)
                             }
                         )
                     }
@@ -310,13 +325,15 @@ fun VirtualControllerCanvas(
 }
 
 @Composable
-private fun VirtualActionButton(
+fun VirtualActionButton(
     config: ControllerButtonConfig,
     isEditMode: Boolean,
     hapticEnabled: Boolean,
     onSelect: () -> Unit,
-    onDragPosition: (Float, Float) -> Unit,
-    onPress: (Boolean) -> Unit
+    onDragStartPosition: () -> Unit,
+    onDragDelta: (Float, Float) -> Unit,
+    onPress: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var isPressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
@@ -327,18 +344,24 @@ private fun VirtualActionButton(
     val accent = config.colorToken.toComposeColor()
     val shape = config.shape.toComposeShape()
 
-    LaunchedEffect(isPressed, config.touchBehavior, config.repeatIntervalMs, isEditMode) {
-        if (!isEditMode && isPressed && config.touchBehavior == TouchActionBehavior.REPEAT) {
+    val currentConfig by rememberUpdatedState(config)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentOnDragStart by rememberUpdatedState(onDragStartPosition)
+    val currentOnDragDelta by rememberUpdatedState(onDragDelta)
+    val currentOnPress by rememberUpdatedState(onPress)
+
+    LaunchedEffect(isPressed, currentConfig.touchBehavior, currentConfig.repeatIntervalMs, isEditMode) {
+        if (!isEditMode && isPressed && currentConfig.touchBehavior == TouchActionBehavior.REPEAT) {
             while (isPressed) {
-                delay(config.repeatIntervalMs)
-                onPress(true)
+                delay(currentConfig.repeatIntervalMs)
+                currentOnPress(true)
             }
         }
     }
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .scale(scale)
             .clip(shape)
@@ -359,28 +382,31 @@ private fun VirtualActionButton(
             .pointerInput(isEditMode, config.id) {
                 if (isEditMode) {
                     detectDragGestures(
-                        onDragStart = { onSelect() },
+                        onDragStart = {
+                            currentOnSelect()
+                            currentOnDragStart()
+                        },
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            onDragPosition(dragAmount.x, dragAmount.y)
+                            currentOnDragDelta(dragAmount.x, dragAmount.y)
                         }
                     )
                 } else {
                     detectTapGestures(
                         onPress = {
                             isPressed = true
-                            onPress(true)
+                            currentOnPress(true)
                             tryAwaitRelease()
                             isPressed = false
-                            onPress(false)
+                            currentOnPress(false)
                         }
                     )
                 }
             }
             .then(
                 if (isEditMode) {
-                    Modifier.pointerInput("tap_${config.id}") {
-                        detectTapGestures(onTap = { onSelect() })
+                    Modifier.pointerInput("select_${config.id}") {
+                        detectTapGestures(onTap = { currentOnSelect() })
                     }
                 } else Modifier
             )
@@ -410,14 +436,19 @@ private fun VirtualActionButton(
 }
 
 @Composable
-private fun AnalogJoystickPad(
+fun AnalogJoystickPad(
     config: ControllerButtonConfig,
     isEditMode: Boolean,
     onSelect: () -> Unit,
-    onDragPosition: (Float, Float) -> Unit,
-    onJoystickMove: (dx: Float, dy: Float) -> Unit
+    onDragStartPosition: () -> Unit,
+    onDragDelta: (Float, Float) -> Unit,
+    onJoystickMove: (dx: Float, dy: Float, isReleased: Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var knobOffset by remember { mutableStateOf(Offset.Zero) }
+    var normalizedVector by remember { mutableStateOf(Offset.Zero) }
+    var isHoldingStick by remember { mutableStateOf(false) }
+
     val animatedX by animateFloatAsState(
         targetValue = knobOffset.x,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
@@ -430,17 +461,39 @@ private fun AnalogJoystickPad(
     )
     val accent = config.colorToken.toComposeColor()
 
+    val currentDeadzone by rememberUpdatedState(config.joystickDeadzone)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentOnDragStart by rememberUpdatedState(onDragStartPosition)
+    val currentOnDragDelta by rememberUpdatedState(onDragDelta)
+    val currentOnJoystickMove by rememberUpdatedState(onJoystickMove)
+
+    // Continuous movement emission while stick is held outside deadzone
+    LaunchedEffect(isHoldingStick, isEditMode) {
+        if (!isEditMode && isHoldingStick) {
+            while (isHoldingStick) {
+                val vec = normalizedVector
+                if (abs(vec.x) >= currentDeadzone || abs(vec.y) >= currentDeadzone) {
+                    currentOnJoystickMove(vec.x, vec.y, false)
+                }
+                delay(90L)
+            }
+        }
+    }
+
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .pointerInput(isEditMode, config.id) {
                 if (isEditMode) {
                     detectDragGestures(
-                        onDragStart = { onSelect() },
+                        onDragStart = {
+                            currentOnSelect()
+                            currentOnDragStart()
+                        },
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            onDragPosition(dragAmount.x, dragAmount.y)
+                            currentOnDragDelta(dragAmount.x, dragAmount.y)
                         }
                     )
                 } else {
@@ -452,7 +505,10 @@ private fun AnalogJoystickPad(
                             val dist = hypot(delta.x, delta.y).coerceAtLeast(1f)
                             val clamped = if (dist > maxRadius) delta * (maxRadius / dist) else delta
                             knobOffset = clamped
-                            onJoystickMove(clamped.x / maxRadius, clamped.y / maxRadius)
+                            val norm = Offset(clamped.x / maxRadius, clamped.y / maxRadius)
+                            normalizedVector = norm
+                            isHoldingStick = true
+                            currentOnJoystickMove(norm.x, norm.y, false)
                         },
                         onDrag = { change, _ ->
                             change.consume()
@@ -461,23 +517,29 @@ private fun AnalogJoystickPad(
                             val dist = hypot(delta.x, delta.y).coerceAtLeast(1f)
                             val clamped = if (dist > maxRadius) delta * (maxRadius / dist) else delta
                             knobOffset = clamped
-                            onJoystickMove(clamped.x / maxRadius, clamped.y / maxRadius)
+                            val norm = Offset(clamped.x / maxRadius, clamped.y / maxRadius)
+                            normalizedVector = norm
+                            currentOnJoystickMove(norm.x, norm.y, false)
                         },
                         onDragEnd = {
+                            isHoldingStick = false
                             knobOffset = Offset.Zero
-                            onJoystickMove(0f, 0f)
+                            normalizedVector = Offset.Zero
+                            currentOnJoystickMove(0f, 0f, true)
                         },
                         onDragCancel = {
+                            isHoldingStick = false
                             knobOffset = Offset.Zero
-                            onJoystickMove(0f, 0f)
+                            normalizedVector = Offset.Zero
+                            currentOnJoystickMove(0f, 0f, true)
                         }
                     )
                 }
             }
             .then(
                 if (isEditMode) {
-                    Modifier.pointerInput("tap_joy_${config.id}") {
-                        detectTapGestures(onTap = { onSelect() })
+                    Modifier.pointerInput("select_joy_${config.id}") {
+                        detectTapGestures(onTap = { currentOnSelect() })
                     }
                 } else Modifier
             )
@@ -497,7 +559,6 @@ private fun AnalogJoystickPad(
                 center = center,
                 style = Stroke(width = 2.dp.toPx())
             )
-            // Deadzone ring
             drawCircle(
                 color = accent.copy(alpha = 0.22f),
                 radius = radius * config.joystickDeadzone,
@@ -505,7 +566,6 @@ private fun AnalogJoystickPad(
                 style = Stroke(width = 1.dp.toPx())
             )
 
-            // Thumb cap
             val thumbCenter = center + Offset(animatedX, animatedY)
             val thumbRadius = radius * 0.42f
             drawCircle(
@@ -537,21 +597,28 @@ private fun AnalogJoystickPad(
 }
 
 @Composable
-private fun DPadControl(
+fun DPadControl(
     config: ControllerButtonConfig,
     isEditMode: Boolean,
     hapticEnabled: Boolean,
     onSelect: () -> Unit,
-    onDragPosition: (Float, Float) -> Unit,
-    onDirectionPress: (keyCode: Int, label: String, isDown: Boolean) -> Unit
+    onDragStartPosition: () -> Unit,
+    onDragDelta: (Float, Float) -> Unit,
+    onDirectionPress: (keyCode: Int, label: String, isDown: Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
     val accent = config.colorToken.toComposeColor()
     var activeDir by remember { mutableStateOf<String?>(null) }
 
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentOnDragStart by rememberUpdatedState(onDragStartPosition)
+    val currentOnDragDelta by rememberUpdatedState(onDragDelta)
+    val currentOnDirectionPress by rememberUpdatedState(onDirectionPress)
+
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(18.dp))
             .background(ObsidianBlack.copy(alpha = 0.75f))
@@ -559,10 +626,13 @@ private fun DPadControl(
             .pointerInput(isEditMode, config.id) {
                 if (isEditMode) {
                     detectDragGestures(
-                        onDragStart = { onSelect() },
+                        onDragStart = {
+                            currentOnSelect()
+                            currentOnDragStart()
+                        },
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            onDragPosition(dragAmount.x, dragAmount.y)
+                            currentOnDragDelta(dragAmount.x, dragAmount.y)
                         }
                     )
                 } else {
@@ -581,18 +651,18 @@ private fun DPadControl(
                             if (hapticEnabled) {
                                 view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                             }
-                            onDirectionPress(keyCode, label, true)
+                            currentOnDirectionPress(keyCode, label, true)
                             tryAwaitRelease()
                             activeDir = null
-                            onDirectionPress(keyCode, label, false)
+                            currentOnDirectionPress(keyCode, label, false)
                         }
                     )
                 }
             }
             .then(
                 if (isEditMode) {
-                    Modifier.pointerInput("tap_dpad_${config.id}") {
-                        detectTapGestures(onTap = { onSelect() })
+                    Modifier.pointerInput("select_dpad_${config.id}") {
+                        detectTapGestures(onTap = { currentOnSelect() })
                     }
                 } else Modifier
             )

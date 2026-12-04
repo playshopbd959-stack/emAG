@@ -2,7 +2,6 @@ package com.example.platform
 
 import android.content.Context
 import android.os.Build
-import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -33,6 +32,9 @@ object PulseDeckInputBridge {
 
     private val _activeSimulatedTarget = MutableStateFlow<Pair<Float, Float>?>(null)
     val activeSimulatedTarget: StateFlow<Pair<Float, Float>?> = _activeSimulatedTarget.asStateFlow()
+
+    @Volatile
+    var onBeforeTouchDispatch: ((screenPxX: Float, screenPxY: Float, durationMs: Long) -> Unit)? = null
 
     fun setOverlayRunning(running: Boolean) {
         _overlayRunning.value = running
@@ -97,6 +99,7 @@ object PulseDeckInputBridge {
         val py = (normY.coerceIn(0.01f, 0.99f) * heightPx)
         _activeSimulatedTarget.value = normX to normY
 
+        onBeforeTouchDispatch?.invoke(px, py, durationMs + 40L)
         val a11y = PulseDeckAccessibilityService.instance
         val sent = a11y?.dispatchTap(px, py, durationMs) == true
         recordEvent(
@@ -114,15 +117,52 @@ object PulseDeckInputBridge {
         return sent
     }
 
-    fun dispatchTouchJoystickSwipe(
+    fun dispatchTouchHoldDown(
         context: Context,
+        pointerKey: String,
+        normX: Float,
+        normY: Float,
+        label: String
+    ): Boolean {
+        val (widthPx, heightPx) = screenDimensionsPx(context)
+        val px = (normX.coerceIn(0.01f, 0.99f) * widthPx)
+        val py = (normY.coerceIn(0.01f, 0.99f) * heightPx)
+        _activeSimulatedTarget.value = normX to normY
+
+        onBeforeTouchDispatch?.invoke(px, py, 180L)
+        val a11y = PulseDeckAccessibilityService.instance
+        val sent = a11y?.dispatchPointerDown(pointerKey, px, py) == true
+        recordEvent(
+            InputTelemetryEvent(
+                mode = ControlMode.TOUCH_MAPPING,
+                label = label,
+                detail = if (sent) "Hold DOWN (${px.toInt()}, ${py.toInt()})" else "Hold Target (${(normX * 100).toInt()}%, ${(normY * 100).toInt()}%)",
+                dispatchedToSystem = sent
+            )
+        )
+        return sent
+    }
+
+    fun dispatchTouchHoldUp(pointerKey: String) {
+        PulseDeckAccessibilityService.instance?.dispatchPointerUp(pointerKey)
+    }
+
+    fun dispatchTouchJoystick(
+        context: Context,
+        pointerKey: String,
         centerNormX: Float,
         centerNormY: Float,
         dx: Float,
         dy: Float,
         sensitivity: Float,
+        isReleased: Boolean,
         label: String
     ): Boolean {
+        val a11y = PulseDeckAccessibilityService.instance
+        if (isReleased) {
+            a11y?.dispatchPointerUp(pointerKey)
+            return true
+        }
         val (widthPx, heightPx) = screenDimensionsPx(context)
         val startX = centerNormX.coerceIn(0.05f, 0.95f) * widthPx
         val startY = centerNormY.coerceIn(0.05f, 0.95f) * heightPx
@@ -130,14 +170,16 @@ object PulseDeckInputBridge {
         val endX = (startX + dx * radiusPx).coerceIn(10f, widthPx - 10f)
         val endY = (startY + dy * radiusPx).coerceIn(10f, heightPx - 10f)
 
-        val a11y = PulseDeckAccessibilityService.instance
-        val sent = a11y?.dispatchSwipe(startX, startY, endX, endY, 140L) == true
+        _activeSimulatedTarget.value = (endX / widthPx) to (endY / heightPx)
+        onBeforeTouchDispatch?.invoke(endX, endY, 120L)
+
+        val sent = a11y?.dispatchPointerMove(pointerKey, endX, endY) == true
         recordEvent(
             InputTelemetryEvent(
                 mode = ControlMode.TOUCH_MAPPING,
                 label = label,
                 detail = if (sent) {
-                    "Stick swipe -> (${endX.toInt()}, ${endY.toInt()})"
+                    "Stick -> (${endX.toInt()}, ${endY.toInt()})"
                 } else {
                     "Stick vector (${"%.2f".format(dx)}, ${"%.2f".format(dy)})"
                 },
@@ -157,7 +199,7 @@ object PulseDeckInputBridge {
         }
     }
 
-    private fun screenDimensionsPx(context: Context): Pair<Float, Float> {
+    fun screenDimensionsPx(context: Context): Pair<Float, Float> {
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val bounds = wm.currentWindowMetrics.bounds
